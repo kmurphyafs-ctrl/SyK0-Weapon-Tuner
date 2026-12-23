@@ -2,14 +2,24 @@
 
 Your Weapons. Your Rules.
 
-An unofficial offline single-player weapon tuning mod for Borderlands 2 (PC). Version 1.0.0.
+An unofficial weapon tuning mod for Borderlands 2 (PC). Version 1.0.1.
 
 ## Installation
 
 1. Install [Willow2 PythonSDK](https://github.com/bl-sdk/willow2-mod-manager/releases/latest).
-2. Download `syk0_bl2_mod.sdkmod` from [Releases](https://github.com/kmurphyafs-ctrl/SyK0-Weapon-Tuner/releases/latest).
-3. With the game closed, place the file directly in `Borderlands 2/sdk_mods`. Do not extract it. If upgrading from the folder-based Nexus version, remove or move the old `syk0_bl2_mod` folder outside `sdk_mods` first, keeping a backup. Do not install both versions together.
-4. Launch the game and enable **SyK0's BL2 Mod** in Mods. Choose your settings and press F7.
+2. Download `SyK0_Weapon_Tuner_v1.0.1.zip` from [Releases](https://github.com/kmurphyafs-ctrl/SyK0-Weapon-Tuner/releases/latest).
+3. With the game closed, remove any previous Weapon Tuner folder or `.sdkmod` file from `Borderlands 2/sdk_mods`.
+4. Extract the ZIP into `Borderlands 2/sdk_mods`.
+5. Launch the game, enable the mod, choose your settings and press F7.
+
+## Compatibility
+
+- Single-player: Supported.
+- Salvador / Gunzerking: Supported.
+- Multiplayer as host: Supported.
+- Multiplayer as client: Currently unsupported.
+
+Other players' weapons remain unaffected during multiplayer hosting, as confirmed during testing.
 
 ## Features
 
@@ -27,7 +37,15 @@ Damage, fire rate, magazine capacity, projectile count, spread reduction, accura
 
 ## Warnings and compatibility
 
-Back up your character saves. Restore before saving and quitting. Emergency reset cannot recover missing items. Extreme settings, particularly on explosive guns, can cause severe FPS loss or crashes. Camera recoil may remain; special weapons and dual wield may behave differently. Multiplayer is not supported. Broader compatibility testing remains pending. Report bugs with your SDK version, weapon, character, settings and console errors.
+Back up your character saves. Restore weapon stats before saving and quitting. Emergency reset cannot recover missing items.
+
+Extreme settings, particularly high projectile multipliers and explosive weapons, can cause severe FPS loss or crashes. The Goodbye FPS preset is intentionally extreme.
+
+Gunzerking is supported as of v1.0.1, including independent weapon tracking and stat restoration. Special weapon interactions may still behave differently.
+
+Multiplayer hosting has been successfully tested. Weapon tuning does not currently work when joining another player's session.
+
+Please report bugs with your SDK version, weapon, character, settings and any console errors.
 
 ## Credits
 
