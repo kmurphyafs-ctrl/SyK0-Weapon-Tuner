@@ -40,9 +40,11 @@ _next_check = 0.0
 ammo_active = False
 _refilling = False
 
-# One live weapon only. Keep a weak reference, not a persistent game object.
-active_weapon = None
-changes = {}
+# Each record holds a weak weapon reference and its own original stats.
+changes = []
+last_primary = None
+last_offhand = None
+armed_settings = None
 
 
 def notify(message, show=True):
@@ -58,50 +60,62 @@ def notify(message, show=True):
         print(f'SyK0: HUD notification unavailable: {exc}')
 
 
-def restore_stats(force=False):
-    global active_weapon, ammo_active
-    ammo_active = False
-    if active_weapon is None:
-        return True
-    try:
-        weapon = active_weapon()
-    except Exception as exc:
-        print(f'SyK0: cannot resolve weapon: {exc}')
-        return False
+def resolve(ref):
+    return ref() if ref is not None else None
+
+
+def equipped_weapons():
+    pc = get_pc()
+    pawn = pc.Pawn if pc is not None else None
+    if pawn is None:
+        return None, None
+    primary = getattr(pawn, 'Weapon', None)
+    offhand = getattr(pawn, 'OffHandWeapon', None)
+    return primary, offhand if offhand != primary else None
+
+
+def record_for(weapon):
+    return next((r for r in changes if resolve(r[0]) == weapon), None) if weapon is not None else None
+
+
+def restore_record(record, force=False):
+    ref, fields = record
+    weapon = resolve(ref)
     if weapon is None:
-        changes.clear()
-        active_weapon = None
+        fields.clear()
+    else:
+        for name, (original, applied) in list(fields.items()):
+            try:
+                if force or getattr(weapon, name) == applied:
+                    setattr(weapon, name, original)
+                else:
+                    print(f'SyK0: {name} changed by game; leaving it alone.')
+                del fields[name]
+            except Exception as exc:
+                print(f'SyK0: restore failed for {name}: {exc}')
+    if not fields:
+        changes.remove(record)
         return True
-    for name, (original, applied) in list(changes.items()):
+    return False
+
+
+def restore_stats(force=False):
+    global ammo_active, last_primary, last_offhand
+    ammo_active = False
+    last_primary = last_offhand = None
+    for record in list(changes):
         try:
-            if force or getattr(weapon, name) == applied:
-                setattr(weapon, name, original)
-                print(f'SyK0: restored {name}.')
-            else:
-                print(f'SyK0: {name} changed by game; leaving it alone.')
-            del changes[name]
+            restore_record(record, force)
         except Exception as exc:
-            print(f'SyK0: restore failed for {name}: {exc}')
-    if not changes:
-        active_weapon = None
+            print(f'SyK0: restore failed: {exc}')
     return not changes
 
 
-def equipped_weapon():
-    pc = get_pc()
-    pawn = pc.Pawn if pc is not None else None
-    return getattr(pawn, 'Weapon', None) if pawn is not None else None
-
-
 def apply_to_weapon(weapon):
-    global active_weapon, ammo_active
-    if not restore_stats():
-        print('SyK0: previous restore incomplete; not applying.')
-        return False
-    if weapon is None:
-        print('SyK0: equip a weapon first.')
-        return False
-    active_weapon = WeakPointer(weapon)
+    if weapon is None or record_for(weapon) is not None:
+        return
+    fields_changed = {}
+    changes.append((WeakPointer(weapon), fields_changed))
     fields = (
         ('InstantHitDamageBaseValue', multiplier, False),
         ('FireIntervalBaseValue', fire_rate, True),
@@ -123,13 +137,13 @@ def apply_to_weapon(weapon):
     # Snapshot all selected properties before changing any of them.
     originals = {}
     for name, option, mode in fields:
-        if int(option.value) != (0 if mode == 'reduce' else 1):
+        if armed_settings[id(option)] != (0 if mode == 'reduce' else 1):
             try:
                 originals[name] = getattr(weapon, name)
             except Exception as exc:
                 print(f'SyK0: could not read {name}: {exc}')
     for name, option, mode in fields:
-        factor = int(option.value)
+        factor = armed_settings[id(option)]
         if factor == (0 if mode == 'reduce' else 1) or name not in originals:
             continue
         try:
@@ -150,35 +164,41 @@ def apply_to_weapon(weapon):
             if mode is True:
                 target = max(target, 0.005)
             setattr(weapon, name, target)
-            changes[name] = (original, getattr(weapon, name))
-            print(f'SyK0: {name}: {original:g} -> {changes[name][1]:g}.')
+            fields_changed[name] = (original, getattr(weapon, name))
+            print(f'SyK0: {name}: {original:g} -> {fields_changed[name][1]:g}.')
         except Exception as exc:
             print(f'SyK0: could not apply {name}: {exc}')
-    ammo_active = bool(infinite_ammo.value)
-    if ammo_active:
-        print('SyK0: infinite ammo enabled for equipped weapon.')
-    if not changes and not ammo_active:
-        # Keep the weak pointer in auto mode to avoid applying every tick.
-        if not auto_armed:
-            active_weapon = None
-        print('SyK0: no changes applied (1x multipliers and 0% reductions mean stock).')
-    return True
+def sync_weapons(primary, offhand):
+    global last_primary, last_offhand
+    wanted = [w for w in (primary, offhand) if w is not None]
+    for record in list(changes):
+        if not any(resolve(record[0]) == w for w in wanted):
+            if not restore_record(record):
+                raise RuntimeError('Previous weapon restoration incomplete')
+    for weapon in wanted:
+        apply_to_weapon(weapon)
+    last_primary = WeakPointer(primary) if primary is not None else None
+    last_offhand = WeakPointer(offhand) if offhand is not None else None
 
 
 def activate_stats():
-    global auto_armed, session_active, _next_check
+    global auto_armed, session_active, _next_check, ammo_active, armed_settings
     auto_armed = bool(auto_apply.value)
     session_active = False
     try:
-        if not apply_to_weapon(equipped_weapon()):
-            auto_armed = False
-            notify('Not applied. Equip a weapon or try F10 to reset.')
-            return False
-        session_active = bool(changes or ammo_active or auto_armed)
-        if auto_armed:
-            _next_check = 0.0
-        notify('Tuning ON' + (' | Auto-apply ON' if auto_armed else '')
-               if session_active else 'Stock settings; no tuning active.')
+        if not restore_stats():
+            raise RuntimeError('Previous restoration incomplete')
+        primary, offhand = equipped_weapons()
+        if primary is None:
+            raise RuntimeError('Equip a weapon first')
+        armed_settings = {id(o): int(o.value) for o in PRESET_OPTIONS}
+        ammo_active = bool(infinite_ammo.value)
+        sync_weapons(primary, offhand)
+        session_active = bool(any(r[1] for r in changes) or ammo_active or auto_armed)
+        if not session_active:
+            restore_stats()
+        _next_check = 0.0
+        notify('Tuning ON' if session_active else 'Stock settings; no tuning active.')
         return True
     except Exception as exc:
         auto_armed = False
@@ -228,52 +248,36 @@ def emergency_reset():
 @hook('WillowGame.WillowGameViewportClient:Tick', Type.POST)
 def auto_switch_tick(obj, args, ret, func):
     global auto_armed, session_active, _next_check
-    if not auto_armed:
+    if not session_active:
         return
-    if not auto_apply.value:
-        # Switching the option off also requires F7 to re-arm it later.
+    if auto_armed and not auto_apply.value:
         auto_armed = False
-        session_active = bool(changes or ammo_active)
-        notify('Auto-apply OFF; F8 restores current weapon.')
-        return
     now = monotonic()
     if now < _next_check:
         return
     _next_check = now + 0.1
     try:
-        weapon = equipped_weapon()
-        previous = active_weapon() if active_weapon is not None else None
-        if weapon is None:
-            if active_weapon is not None and not restore_stats():
-                auto_armed = False
-                session_active = False
+        primary, offhand = equipped_weapons()
+        if primary != resolve(last_primary) and not auto_armed:
+            # Manual mode does not tune a newly selected primary weapon.
+            reset_stats()
             return
-        if previous is not None and weapon == previous:
-            return
-        if apply_to_weapon(weapon):
-            print('SyK0: auto-applied to newly equipped weapon.')
-        else:
-            auto_armed = False
-            session_active = False
-            notify('Auto-apply stopped; check console.')
+        if primary != resolve(last_primary) or offhand != resolve(last_offhand):
+            sync_weapons(primary, offhand)
+            print('SyK0: equipped weapon set updated.')
     except Exception as exc:
-        auto_armed = False
-        session_active = False
-        restore_stats()
-        notify(f'Auto-apply stopped: {exc}')
-
+        reset_stats()
+        notify(f'Weapon tracking stopped: {exc}')
 
 
 @hook('WillowGame.WillowWeapon:ConsumeAmmo', Type.PRE)
 def refill_ammo(obj, args, ret, func):
     global _refilling, ammo_active
-    if not ammo_active or not infinite_ammo.value or active_weapon is None or _refilling:
+    if not ammo_active or not infinite_ammo.value or _refilling:
         return None
     try:
-        weapon = active_weapon()
-        pc = get_pc()
-        pawn = pc.Pawn if pc is not None else None
-        if weapon is None or pawn is None or obj != weapon or obj != pawn.Weapon:
+        primary, offhand = equipped_weapons()
+        if record_for(obj) is None or (obj != primary and obj != offhand):
             return None
         _refilling = True
         try:
@@ -289,7 +293,7 @@ def refill_ammo(obj, args, ret, func):
 
 @hook('WillowGame.WillowPlayerController:ReturnToTitleScreen', Type.PRE)
 def restore_before_title(*args):
-    if active_weapon is not None or auto_armed:
+    if changes or auto_armed:
         print('SyK0: restoring before returning to title.')
     reset_stats()
 
@@ -348,11 +352,12 @@ presets_menu = NestedOption('Weapon Presets', [
 ], description='Load a tuning preset, then return to the sliders. Presets restore and disarm the current weapon; F7 applies the new settings.')
 
 
+
 build_mod(
     name="SyK0's BL2 Mod",
     author='SyK0',
-    version='1.0.0',
-    description='Experimental offline weapon tuner. F7 applies sliders and optional infinite ammo to the equipped weapon; F8 restores stats and stops infinite ammo. Reload for extra capacity. Recoil slider reduces per-shot accuracy impulse, not necessarily camera recoil. Includes elemental damage and chance multipliers. Optional auto-apply restores the previous weapon and tunes the newly equipped one; F7 arms and F8 disarms it. Four editable presets; selecting one restores and disarms before loading settings. F6 toggles tuning; F9 cycles presets (F7 applies); F10 emergency reset. Optional HUD messages. High projectile counts can cause extreme lag or crashes. Restore before saving. Offline single-player only.',
+    version='1.0.1',
+    description='Weapon tuner with Salvador Gunzerking support. F7 applies sliders and optional infinite ammo to equipped weapons; F8 restores stats and stops infinite ammo. Reload for extra capacity. Recoil slider reduces per-shot accuracy impulse, not necessarily camera recoil. Includes elemental damage and chance multipliers. Optional auto-apply restores the previous weapon and tunes the newly equipped one; F7 arms and F8 disarms it. Four editable presets; selecting one restores and disarms before loading settings. F6 toggles tuning; F9 cycles presets (F7 applies); F10 emergency reset. Optional HUD messages. High projectile counts can cause extreme lag or crashes. Restore before saving. Single-player and multiplayer as host tested. Joining another host is unsupported.',
     options=[presets_menu, multiplier, fire_rate, magazine, projectiles, spread_reduction, recoil_reduction, reload_speed, elemental_damage, elemental_chance, infinite_ammo, auto_apply, hud_notifications],
     keybinds=[apply_stats, reset_keybind, master_toggle, cycle_preset, emergency_reset],
     hooks=[restore_before_title, refill_ammo, auto_switch_tick],

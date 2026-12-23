@@ -1,0 +1,7 @@
+v1.0.1 — Gunzerking Compatibility Update
+- Independent tracking and restoration for both equipped weapons.
+- Infinite ammo and weapon multipliers support Salvador's offhand.
+- Handles weapon swapping and entering/exiting Gunzerking.
+- Removed temporary F11 diagnostic.
+Known limitation: multiplayer tuning works as host in testing, not as client.
+Extreme settings can cause severe lag or crashes.
